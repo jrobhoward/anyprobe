@@ -384,7 +384,9 @@ entry. Crates found to be incompatible go in `[bans] deny` by name.
   SIP on, so that job checks the probe metadata with `inspect_dof` and reports
   a `sudo dtrace` attempt without failing on it.
   A job that cannot verify fails with an explanation rather than skipping
-  silently.
+  silently. The macOS attach matrix does not run on the weekly schedule
+  (hosted macOS capacity is short); push, pull_request and workflow_dispatch
+  run it.
 - **msrv:** `dtolnay/rust-toolchain@1.88.0`, `check --locked` and
   `test --locked`.
 - **ui-rustc:** `dtolnay/rust-toolchain@1.99.0`, the `ui_rustc` trybuild
@@ -397,7 +399,7 @@ entry. Crates found to be incompatible go in `[bans] deny` by name.
 - **semver:** `cargo-semver-checks`, skipped with a notice until a baseline
   exists on crates.io.
 - **fmt.**
-- **spike bench:** `cargo bench -p anyprobe-bench`, both benches, on each OS, `continue-on-error` since shared runners are noisy.
+- **spike bench:** `cargo bench -p anyprobe-bench`, both benches, on each OS, `continue-on-error` since shared runners are noisy. Not on the weekly schedule.
 
 **A multi-line `run:` in the cross-OS matrix needs `shell: bash`.** The
 Windows default shell is PowerShell, which does not parse `if`, `[`, `&&` or

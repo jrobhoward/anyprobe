@@ -235,8 +235,14 @@ jobs:
   # expected site, rewrote every site, and no site ends its function (a tail
   # call there would fall through into the next function once rewritten).
   # `inspect_dof` checks all of it and fails on any bad site.
+  #
+  # Not on the weekly schedule: hosted macOS capacity is short, and eight
+  # macOS jobs a week left at least one "not acquired by runner" almost every
+  # Monday, turning a run red with no change here. `build / macos-latest` still
+  # runs weekly; push, pull_request and workflow_dispatch run this matrix.
   spike-macos:
     name: attach / ${{ matrix.crate }} / macos / ${{ matrix.target }} / ${{ matrix.profile }}
+    if: github.event_name != 'schedule'
     runs-on: macos-latest
     strategy:
       fail-fast: false
@@ -327,9 +333,12 @@ jobs:
             sh spike/scripts/attach-freebsd-attr.sh
 
   # Informational: the disabled cost on each runner. Shared runners are noisy,
-  # so this reports and never fails the build.
+  # so this reports and never fails the build. Not on the weekly schedule: an
+  # unchanged tree has nothing new to measure, and its macOS leg competes for
+  # the same scarce runners as `spike-macos`.
   spike-bench:
     name: spike bench / ${{ matrix.os }}
+    if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     continue-on-error: true
     strategy:

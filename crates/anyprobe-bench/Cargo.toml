@@ -11,15 +11,15 @@ authors.workspace = true
 [lints]
 workspace = true
 
-[dependencies]
+# Only the benches use these; as normal dependencies of the empty library they
+# trip Cargo's unused-dependency lint.
+[dev-dependencies]
 anyprobe = { path = "../anyprobe", default-features = false }
 anyprobe-spike = { path = "../../spike" }
-
 # criterion builds a C dependency (`alloca`) with the target's C compiler,
 # even under `cargo check`. Keeping it in this crate alone lets the
 # cross-target loops pass `--all-targets --exclude anyprobe-bench` and still
 # type-check every other crate's tests on every target.
-[dev-dependencies]
 criterion = { version = "0.8.2", default-features = false }
 
 [[bench]]
