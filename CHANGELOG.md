@@ -6,6 +6,18 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+## 0.9.1 - 2026-12-11
+
+### Security
+
+- serde_json 1.0.154 to 1.0.157 in the lock file, for RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650 and RUSTSEC-2026-0659. This matters for `cargo install
+  --locked cargo-anyprobe`, which builds with the published lock file;
+  cargo-anyprobe parses only the JSON that cargo itself prints. `anyprobe`
+  and `anyprobe-macros` are unchanged, and are released as 0.9.1 only
+  because the three crates share one version.
+- serde 1.0.229, which was yanked, to 1.0.230 in the lock file.
+
 ## 0.9.0 - 2026-12-02
 
 The first release. `anyprobe`, `anyprobe-macros` and `cargo-anyprobe` are

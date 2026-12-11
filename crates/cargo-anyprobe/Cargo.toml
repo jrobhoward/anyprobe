@@ -1,6 +1,6 @@
 [package]
 name = "cargo-anyprobe"
-version = "0.9.0"
+version = "0.9.1"
 description = "Lists the anyprobe probes in a binary and writes bpftrace, DTrace and WPR scripts for them"
 keywords = ["tracing", "usdt", "dtrace", "bpftrace", "etw"]
 categories = ["development-tools::cargo-plugins", "development-tools::debugging"]
@@ -18,7 +18,7 @@ workspace = true
 # The registry parser. Exact, like anyprobe-macros: the record format belongs
 # to one anyprobe version, and a newer format is rejected rather than misread.
 # `tests/cli.rs` also defines probes with it and reads its own binary.
-anyprobe = { version = "=0.9.0", path = "../anyprobe", default-features = false }
+anyprobe = { version = "=0.9.1", path = "../anyprobe", default-features = false }
 # DOF sections in macOS binaries, to check that a listed probe has sites.
 dof = { version = "0.4", default-features = false, features = ["des"] }
 # ELF, Mach-O and PE. Same version `dof` uses.
