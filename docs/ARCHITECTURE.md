@@ -54,7 +54,7 @@ absolute paths, `__anyprobe_`-prefixed names and the `allow`s it needs.
 | Linux | SystemTap SDT v3 note from `asm!` | the SDT semaphore, in `.probes` | none |
 | macOS | DTrace USDT, as linker relocations the linker turns into DOF | DTrace's is-enabled probe | none |
 | FreeBSD (x86-64) | DTrace USDT: a `nop` plus a site record, turned into DOF at startup | DTrace's is-enabled probe, an `xor eax, eax` site | an `.init_array` constructor per executable or library; `.fini_array` unregisters |
-| Windows | ETW TraceLogging event, one per probe | an atomic flag the provider's enable callback sets | on the first enabled check, `atexit` unregisters |
+| Windows | ETW TraceLogging event, one per probe | an atomic flag the provider's enable callback sets | on the first enabled check; a DLL unregisters through `atexit` |
 | other | nothing | `false` | none |
 
 ### Linux
@@ -129,6 +129,11 @@ One provider registration is shared by every probe of that name in the
 process, since ETW limits registrations per process. The enable callback
 updates every probe's flag under a lock; a probe added later copies the
 provider's current state under the same lock, so no change is lost.
+
+ETW holds the address of that callback, so a DLL unregisters its providers
+before it unloads, in an `atexit` handler. An executable is never unloaded and
+registers no handler: Windows drops its registrations when the process ends,
+and until then its probes work, in the program's own exit handlers too.
 
 ### Other targets
 

@@ -547,11 +547,12 @@ how it lists probes rather than something the crate could change.
 
 ### Provider registration
 
-A provider registers with ETW the first time any of its probes is checked and
-unregisters through `atexit`. In a DLL the C runtime runs `atexit` handlers at
-unload, which is what keeps ETW from calling into unmapped code. At exit, if
-another thread holds the provider lock, the handler gives up rather than
-wait, since that thread may never release it.
+A provider registers with ETW the first time any of its probes is checked. In
+an executable it stays registered until the process ends. In a DLL it
+unregisters through `atexit`: the C runtime runs a DLL's `atexit` handlers at
+unload, which is what keeps ETW from calling into unmapped code. If another
+thread holds the provider lock then, the handler gives up rather than wait,
+since at process exit that thread may never release it.
 
 If ETW refuses a registration (the per-process limit, or no memory), the probe
 that asked stays off for the life of the process, and the next probe naming
@@ -560,6 +561,24 @@ refusal: `anyprobe::registration()` returns `Ok` on Windows, since nothing has
 registered when a program calls it at startup. Registering every provider at
 startup would let it report one, at the cost of registrations for providers
 whose probes never fire, each counted against the per-process limit.
+
+### Probes in a DLL's exit handlers
+
+A probe fired from an `atexit` handler is recorded in an executable, but not
+always in a DLL:
+
+- **DLL unloaded with `FreeLibrary`:** handlers run last registered first, and
+  anyprobe registers its own at the first enabled check. A handler registered
+  before that check runs after the providers are gone, and its probes are off.
+  Checking any probe before registering the handler avoids it.
+- **DLL still loaded when the process ends:** the probe is on, but its event is
+  dropped whatever the order. Events are built in a thread-local buffer, which
+  is already destroyed by the time the DLL's handlers run. Building the event
+  in a fresh buffer in that case, as `encode.rs` does for encoded arguments,
+  has not been tried.
+
+Both were checked with `logman` on Windows 11. `anyprobe-check`'s
+`windows_exit` test covers the executable and the unload itself.
 
 ### Per-process limits
 

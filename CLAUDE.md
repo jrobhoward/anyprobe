@@ -230,7 +230,9 @@ See `docs/ARCHITECTURE.md` for the design. Summary a contributor needs day to da
   bpftrace, D and WPR scripts. Its integration test reads its own test
   binary, which defines probes.
 - `crates/anyprobe-check` (unpublished): one probe per argument kind, so a
-  library build reaches every backend's codegen.
+  library build reaches every backend's codegen. Its `windows_exit` test
+  traces a process exit and a DLL unload with `logman`; without the right to
+  trace it skips, except in CI.
 - `crates/anyprobe-bench` (unpublished): the criterion benches for
   `anyprobe` and the spike. criterion builds C code (`alloca`) with the
   target's compiler, even under `check`, so the cross-target loops pass

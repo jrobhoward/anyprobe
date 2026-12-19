@@ -20,3 +20,8 @@ autoref = ["anyprobe/autoref"]
 
 [dependencies]
 anyprobe = { path = "../anyprobe", default-features = false }
+
+# Loaded by `tests/windows_exit.rs`; empty on other targets.
+[[example]]
+name = "exit_dll"
+crate-type = ["cdylib"]

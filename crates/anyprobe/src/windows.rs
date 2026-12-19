@@ -104,6 +104,7 @@ macro_rules! __anyprobe_define_probe {
 pub mod etw {
     //! The ETW provider runtime behind generated code.
 
+    use core::ffi::{c_int, c_void};
     use core::pin::Pin;
     use core::ptr;
     use core::sync::atomic::{AtomicPtr, AtomicU8, Ordering};
@@ -118,7 +119,13 @@ pub mod etw {
     const DETACHED: u8 = 2;
 
     unsafe extern "C" {
-        fn atexit(callback: extern "C" fn()) -> core::ffi::c_int;
+        fn atexit(callback: extern "C" fn()) -> c_int;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+        fn GetModuleHandleExW(flags: u32, address: *const c_void, module: *mut *mut c_void) -> i32;
     }
 
     /// One probe: an event in a provider, and whether a session listens.
@@ -221,8 +228,9 @@ pub mod etw {
         probes: Mutex<Vec<&'static AtomicU8>>,
     }
 
-    /// Every provider registered in this process. Providers are leaked: ETW
-    /// holds their address until they unregister, at exit.
+    /// Every provider this copy of the crate registered. Providers are leaked:
+    /// ETW holds their address until they unregister, when a DLL unloads or
+    /// the process ends.
     static PROVIDERS: Mutex<Vec<&'static Provider>> = Mutex::new(Vec::new());
 
     fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -249,8 +257,8 @@ pub mod etw {
             // SAFETY: `inner` is inside a leaked allocation, so it never moves
             // and is never dropped. `register` requires a provider in a DLL to
             // be unregistered before the DLL unloads: `unregister_all`,
-            // registered with `atexit` below, does that, and in a DLL the CRT
-            // runs `atexit` handlers at unload. The enable callback may run
+            // registered with `atexit` below, does that, since in a DLL the
+            // CRT runs `atexit` handlers at unload. The enable callback may run
             // during `register`; it locks only this provider's `probes`, not
             // `PROVIDERS`, which is held here.
             let rc = unsafe { Pin::static_ref(inner).register() };
@@ -265,8 +273,14 @@ pub mod etw {
             providers.push(provider);
             static AT_EXIT: Once = Once::new();
             AT_EXIT.call_once(|| {
-                // SAFETY: `unregister_all` is a plain `extern "C" fn()`.
-                unsafe { atexit(unregister_all) };
+                // An executable is never unloaded, and Windows drops its
+                // registrations when the process ends. Unregistering it in an
+                // exit handler would only lose the probes that handlers
+                // registered earlier fire, since those run later.
+                if !in_executable() {
+                    // SAFETY: `unregister_all` is a plain `extern "C" fn()`.
+                    unsafe { atexit(unregister_all) };
+                }
             });
             Some(provider)
         }
@@ -307,6 +321,26 @@ pub mod etw {
         }
     }
 
+    /// Whether this code is linked into the process's executable rather than a
+    /// DLL. `false` if Windows does not say: a DLL has to unregister.
+    fn in_executable() -> bool {
+        const FROM_ADDRESS: u32 = 4;
+        const UNCHANGED_REFCOUNT: u32 = 2;
+        let mut own = ptr::null_mut();
+        // SAFETY: with `FROM_ADDRESS` the second argument is any address in
+        // the module to find, here a static of this one. `own` is valid for
+        // the write, and the module's reference count is left alone.
+        let found = unsafe {
+            GetModuleHandleExW(
+                FROM_ADDRESS | UNCHANGED_REFCOUNT,
+                ptr::from_ref(&PROVIDERS).cast(),
+                &raw mut own,
+            )
+        };
+        // SAFETY: a null name asks for the executable's handle.
+        found != 0 && own == unsafe { GetModuleHandleW(ptr::null()) }
+    }
+
     /// Locks `m` if no thread holds it. A lock poisoned by a panic is taken
     /// anyway: the data stays consistent, since every critical section only
     /// pushes to a `Vec` or stores flags.
@@ -318,9 +352,10 @@ pub mod etw {
         }
     }
 
-    /// Unregisters every provider at exit; their probes stay off afterwards.
-    /// Skips the work if another thread holds the lock, since at exit that
-    /// thread may never release it.
+    /// Unregisters every provider as the DLL holding this code unloads or the
+    /// process exits; their probes stay off afterwards. Skips the work if
+    /// another thread holds the lock, since at exit that thread may never
+    /// release it.
     extern "C" fn unregister_all() {
         let Some(providers) = try_lock(&PROVIDERS) else {
             return;
