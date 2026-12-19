@@ -206,20 +206,23 @@ fn executable____probe_fired_from_an_exit_handler____is_traced() {
 }
 
 #[test]
-fn library____probe_fired_from_its_exit_handler_at_process_exit____is_traced() {
+fn library____probe_fired_from_its_exit_handler____is_traced() {
     let examples = build_examples();
-    let Some(session) = Session::start("anyprobe_exit_dll_loaded") else {
-        return;
-    };
-    let child = Command::new(examples.join("exit_host.exe"))
-        .arg(examples.join("exit_dll.dll"))
-        .spawn()
-        .unwrap();
-    let pid = child.id();
-    let out = child.wait_with_output().unwrap();
-    assert!(out.status.success(), "{out:?}");
-    let probes = ["library__running", "library__handler__ran"];
-    assert_eq!(session.finish(pid, probes), [1, 1]);
+    for when in ["process exit", "unload"] {
+        let Some(session) = Session::start("anyprobe_exit_dll_loaded") else {
+            return;
+        };
+        let child = Command::new(examples.join("exit_host.exe"))
+            .arg(examples.join("exit_dll.dll"))
+            .arg(when)
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{when}: {out:?}");
+        let probes = ["library__running", "library__handler__ran"];
+        assert_eq!(session.finish(pid, probes), [1, 1], "{when}");
+    }
 }
 
 /// Thread-locals are destroyed last created first, so `OnDrop`'s destructor

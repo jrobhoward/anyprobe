@@ -565,13 +565,13 @@ whose probes never fire, each counted against the per-process limit.
 ### Probes in a DLL's exit handlers
 
 A DLL's `atexit` handlers run when it is unloaded or the process ends, last
-registered first, and anyprobe registers the one that unregisters the DLL's
-providers at the first enabled check. A handler registered before that check
-runs after the providers are gone, and its probes are off. Checking any probe
-before registering the handler avoids it. An executable has no such limit.
+registered first. anyprobe registers the one that unregisters the DLL's
+providers as the DLL loads, from a C runtime initializer (`.CRT$XCU`), so
+probes still work in every handler the DLL registers after that. A handler
+registered by another initializer (a C++ static's destructor, say) may run
+later, and its probes are then off. An executable has no such limit.
 
-Both orders were checked with `logman` on Windows 11. `anyprobe-check`'s
-`windows_exit` test covers the order that works, as the process ends.
+`anyprobe-check`'s `windows_exit` test covers process exit and unload.
 
 ### Per-process limits
 

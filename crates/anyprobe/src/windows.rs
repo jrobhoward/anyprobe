@@ -12,7 +12,8 @@
 //! The enabled check is one load of the probe's own flag. The first check
 //! attaches the probe to its provider, registering the provider if no probe
 //! has yet; from then on the provider's enable callback keeps the flag
-//! current. Nothing runs at startup. See [`etw::Probe`].
+//! current. At startup only a DLL does anything: it registers the exit handler
+//! that unregisters its providers (`etw::ON_LOAD`). See [`etw::Probe`].
 
 pub(crate) const NAME: &str = "windows-etw";
 
@@ -107,7 +108,7 @@ pub mod etw {
     use core::ffi::{c_int, c_void};
     use core::pin::Pin;
     use core::ptr;
-    use core::sync::atomic::{AtomicPtr, AtomicU8, Ordering};
+    use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering};
     use std::cell::RefCell;
     use std::sync::{Mutex, MutexGuard, Once, OnceLock, PoisonError, TryLockError};
 
@@ -269,7 +270,7 @@ pub mod etw {
             // SAFETY: `inner` is inside a leaked allocation, so it never moves
             // and is never dropped. `register` requires a provider in a DLL to
             // be unregistered before the DLL unloads: `unregister_all`,
-            // registered with `atexit` below, does that, since in a DLL the
+            // registered by `unregister_at_exit`, does that, since in a DLL the
             // CRT runs `atexit` handlers at unload. The enable callback may run
             // during `register`; it locks only this provider's `probes`, not
             // `PROVIDERS`, which is held here.
@@ -283,17 +284,9 @@ pub mod etw {
                 return None;
             }
             providers.push(provider);
-            static AT_EXIT: Once = Once::new();
-            AT_EXIT.call_once(|| {
-                // An executable is never unloaded, and Windows drops its
-                // registrations when the process ends. Unregistering it in an
-                // exit handler would only lose the probes that handlers
-                // registered earlier fire, since those run later.
-                if !in_executable() {
-                    // SAFETY: `unregister_all` is a plain `extern "C" fn()`.
-                    unsafe { atexit(unregister_all) };
-                }
-            });
+            // Normally done as the DLL loaded.
+            core::hint::black_box(&ON_LOAD);
+            unregister_at_exit();
             Some(provider)
         }
 
@@ -330,6 +323,27 @@ pub mod etw {
         let now = if this.listening() { ON } else { OFF };
         for state in probes.iter() {
             state.store(now, Ordering::Relaxed);
+        }
+    }
+
+    /// Has the C runtime call `unregister_at_exit` as it starts up in this
+    /// executable or DLL. Exit handlers run last registered first, so
+    /// `unregister_all` then runs after every handler the DLL's own code
+    /// registers, and their probes still work. `Provider::get` refers to
+    /// this, so that the linker keeps it.
+    #[used]
+    #[unsafe(link_section = ".CRT$XCU")]
+    static ON_LOAD: extern "C" fn() = unregister_at_exit;
+
+    /// Registers `unregister_all` as an exit handler, once, if this is a DLL.
+    /// An executable is never unloaded, and Windows drops its registrations
+    /// when the process ends. Runs under the loader lock as a DLL loads: it
+    /// must not wait for another thread or load a library.
+    extern "C" fn unregister_at_exit() {
+        static DONE: AtomicBool = AtomicBool::new(false);
+        if !DONE.swap(true, Ordering::Relaxed) && !in_executable() {
+            // SAFETY: `unregister_all` is a plain `extern "C" fn()`.
+            unsafe { atexit(unregister_all) };
         }
     }
 

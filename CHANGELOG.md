@@ -12,8 +12,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   handlers run. anyprobe used to unregister its ETW providers in an `atexit`
   handler of its own, set up at the first enabled check, so a probe fired from
   a handler registered before that was lost. Only a DLL unregisters now, since
-  only a DLL can be unloaded. `docs/GAPS.md` describes what still applies to
-  a DLL's own exit handlers.
+  only a DLL can be unloaded.
+- Windows: probes in a DLL keep working in its own `atexit` handlers, whether
+  the process ends or the DLL is unloaded. The handler that unregisters the
+  providers is now registered as the DLL loads, so it runs last.
+  `docs/GAPS.md` describes the one exception.
 - Windows: a probe fired while its thread exits, after the thread-local buffer
   events are built in is destroyed, is recorded instead of dropped. This
   affected probes in destructors of thread-locals, and in a DLL's exit

@@ -25,13 +25,14 @@ extern "C" fn on_exit() {
     anyprobe::fire!(exiting::library__handler__ran());
 }
 
-/// Fires a probe, then registers an exit handler that fires another. In this
-/// order the handler runs before anyprobe unregisters the provider.
+/// Registers an exit handler that fires a probe, then fires another. The
+/// handler comes before the first enabled check, so it runs after any that
+/// anyprobe registers there.
 #[unsafe(export_name = "fire_now_and_at_exit")]
 pub extern "C" fn fire_now_and_at_exit() {
-    anyprobe::fire!(exiting::library__running());
     // SAFETY: `on_exit` is a plain `extern "C" fn()`.
     unsafe { atexit(on_exit) };
+    anyprobe::fire!(exiting::library__running());
 }
 
 /// Checks the probe, which registers this DLL's copy of the provider.
