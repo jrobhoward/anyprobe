@@ -1,6 +1,6 @@
-//! What an ETW session sees as a process exits, and after a DLL with probes
-//! is unloaded. Each test runs this test binary again as the program to
-//! trace, since both happen to a whole process.
+//! What an ETW session sees as a thread or a process exits, and after a DLL
+//! with probes is unloaded. What happens to a whole process is tested in
+//! another one: this test binary run again, or `examples/exit_host.rs`.
 //!
 //! Tracing needs an administrator or a member of Performance Log Users.
 //! Without that right the tests skip, except in CI, where they fail.
@@ -19,6 +19,14 @@ mod exe {
         provider = "anyprobe_exit_exe";
         pub fn main__running();
         pub fn handler__ran();
+    }
+}
+
+mod thread {
+    anyprobe::probes! {
+        provider = "anyprobe_exit_thread";
+        pub fn thread__running();
+        pub fn destructor__ran();
     }
 }
 
@@ -72,7 +80,12 @@ fn unloads_a_dll() {
         return;
     };
     assert!(!beside_dll::host__waiting::enabled());
-    load_check_unload(&CString::new(path).unwrap());
+    let path = CString::new(path).unwrap();
+    let module = load_and_check(&path);
+    // SAFETY: loaded above, and nothing from it is used after this.
+    assert_ne!(unsafe { FreeLibrary(module) }, 0);
+    // SAFETY: `path` is NUL-terminated; this only looks the name up.
+    assert!(unsafe { GetModuleHandleA(path.as_ptr()) }.is_null());
     println!("\nunloaded");
 
     // ETW calls every registration of a provider back when a session starts
@@ -87,7 +100,8 @@ fn unloads_a_dll() {
     }
 }
 
-fn load_check_unload(path: &CStr) {
+/// Loads the DLL and checks the probe in it.
+fn load_and_check(path: &CStr) -> *mut c_void {
     // SAFETY: `path` is NUL-terminated and names the DLL the test built.
     let module = unsafe { LoadLibraryA(path.as_ptr()) };
     assert!(!module.is_null());
@@ -97,10 +111,7 @@ fn load_check_unload(path: &CStr) {
     // SAFETY: `examples/exit_dll.rs` exports `check_probe` with this type.
     let check: extern "C" fn() = unsafe { std::mem::transmute(check) };
     check();
-    // SAFETY: loaded above, and nothing from it is used after this.
-    assert_ne!(unsafe { FreeLibrary(module) }, 0);
-    // SAFETY: as for `LoadLibraryA`; this only looks the name up.
-    assert!(unsafe { GetModuleHandleA(path.as_ptr()) }.is_null());
+    module
 }
 
 /// This test binary, set to run only the ignored test `name`.
@@ -140,8 +151,9 @@ impl Session {
         Some(Self { name, etl })
     }
 
-    /// Stops the session and returns its events, decoded to XML.
-    fn finish(self) -> Vec<String> {
+    /// Stops the session and counts the events of each of `probes` from
+    /// process `pid`.
+    fn finish<const N: usize>(self, pid: u32, probes: [&str; N]) -> [usize; N] {
         self.stop();
         let xml = self.etl.with_extension("xml");
         let out = Command::new("tracerpt")
@@ -154,10 +166,14 @@ impl Session {
         assert!(out.status.success(), "tracerpt: {out:?}");
         let text = std::fs::read(&xml).unwrap();
         let _ = std::fs::remove_file(&xml);
-        String::from_utf8_lossy(&text)
-            .split("</Event>")
-            .map(str::to_owned)
-            .collect()
+        let text = String::from_utf8_lossy(&text);
+        let process = format!("ProcessID=\"{pid}\"");
+        probes.map(|probe| {
+            let task = format!("<Task>{probe}</Task>");
+            text.split("</Event>")
+                .filter(|e| e.contains(&process) && e.contains(&task))
+                .count()
+        })
     }
 
     fn stop(&self) {
@@ -182,27 +198,60 @@ fn executable____probe_fired_from_an_exit_handler____is_traced() {
     let child = program("fires_from_an_exit_handler", Path::new("run"))
         .spawn()
         .unwrap();
-    let pid = format!("ProcessID=\"{}\"", child.id());
+    let pid = child.id();
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success(), "{out:?}");
+    let probes = [exe::main__running::NAME, exe::handler__ran::NAME];
+    assert_eq!(session.finish(pid, probes), [1, 1]);
+}
 
-    let events = session.finish();
-    let count = |probe: &str| {
-        let task = format!("<Task>{probe}</Task>");
-        events
-            .iter()
-            .filter(|e| e.contains(&pid) && e.contains(&task))
-            .count()
+#[test]
+fn library____probe_fired_from_its_exit_handler_at_process_exit____is_traced() {
+    let examples = build_examples();
+    let Some(session) = Session::start("anyprobe_exit_dll_loaded") else {
+        return;
     };
-    assert_eq!(count(exe::main__running::NAME), 1);
-    assert_eq!(count(exe::handler__ran::NAME), 1);
+    let child = Command::new(examples.join("exit_host.exe"))
+        .arg(examples.join("exit_dll.dll"))
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let probes = ["library__running", "library__handler__ran"];
+    assert_eq!(session.finish(pid, probes), [1, 1]);
+}
+
+/// Thread-locals are destroyed last created first, so `OnDrop`'s destructor
+/// runs after that of any thread-local the first probe creates.
+#[test]
+fn thread____probe_fired_from_a_thread_local_destructor____is_traced() {
+    struct OnDrop;
+    impl Drop for OnDrop {
+        fn drop(&mut self) {
+            anyprobe::fire!(thread::destructor__ran());
+        }
+    }
+    thread_local!(static ON_DROP: OnDrop = const { OnDrop });
+
+    let Some(session) = Session::start(thread::thread__running::PROVIDER) else {
+        return;
+    };
+    std::thread::spawn(|| {
+        ON_DROP.with(|_| ());
+        anyprobe::fire!(thread::thread__running());
+    })
+    .join()
+    .unwrap();
+    let probes = [thread::thread__running::NAME, thread::destructor__ran::NAME];
+    assert_eq!(session.finish(std::process::id(), probes), [1, 1]);
 }
 
 /// ETW keeps the address of each registration's callback, so one left behind
 /// by an unloaded DLL crashes the process when a session starts.
 #[test]
 fn library____unloaded_before_a_session_starts____process_survives() {
-    let dll = build_dll();
+    let dll = build_examples().join("exit_dll.dll");
     let mut child = program("unloads_a_dll", &dll).spawn().unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     let unloaded = lines.any(|line| line.unwrap() == "unloaded");
@@ -220,13 +269,15 @@ fn library____unloaded_before_a_session_starts____process_survives() {
     assert!(status.success(), "{status}: {rest:#?}");
 }
 
-/// Builds `examples/exit_dll.rs`, since `cargo test --test` builds no
-/// examples. Its own target directory stays clear of the outer build's lock.
-fn build_dll() -> PathBuf {
-    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("exit-dll");
+/// Builds `exit_dll` and `exit_host`, since `cargo test --test` builds no
+/// examples, and returns their directory. The target directory of its own
+/// stays clear of the outer build's lock.
+fn build_examples() -> PathBuf {
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("exit-examples");
     let out = Command::new(env!("CARGO"))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args(["build", "--example", "exit_dll", "--no-default-features"])
+        .args(["build", "--example", "exit_dll", "--example", "exit_host"])
+        .arg("--no-default-features")
         .arg("--target-dir")
         .arg(&target)
         .output()
@@ -236,5 +287,5 @@ fn build_dll() -> PathBuf {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    target.join("debug").join("examples").join("exit_dll.dll")
+    target.join("debug").join("examples")
 }

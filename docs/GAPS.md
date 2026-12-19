@@ -564,21 +564,14 @@ whose probes never fire, each counted against the per-process limit.
 
 ### Probes in a DLL's exit handlers
 
-A probe fired from an `atexit` handler is recorded in an executable, but not
-always in a DLL:
+A DLL's `atexit` handlers run when it is unloaded or the process ends, last
+registered first, and anyprobe registers the one that unregisters the DLL's
+providers at the first enabled check. A handler registered before that check
+runs after the providers are gone, and its probes are off. Checking any probe
+before registering the handler avoids it. An executable has no such limit.
 
-- **DLL unloaded with `FreeLibrary`:** handlers run last registered first, and
-  anyprobe registers its own at the first enabled check. A handler registered
-  before that check runs after the providers are gone, and its probes are off.
-  Checking any probe before registering the handler avoids it.
-- **DLL still loaded when the process ends:** the probe is on, but its event is
-  dropped whatever the order. Events are built in a thread-local buffer, which
-  is already destroyed by the time the DLL's handlers run. Building the event
-  in a fresh buffer in that case, as `encode.rs` does for encoded arguments,
-  has not been tried.
-
-Both were checked with `logman` on Windows 11. `anyprobe-check`'s
-`windows_exit` test covers the executable and the unload itself.
+Both orders were checked with `logman` on Windows 11. `anyprobe-check`'s
+`windows_exit` test covers the order that works, as the process ends.
 
 ### Per-process limits
 

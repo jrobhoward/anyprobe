@@ -208,15 +208,27 @@ pub mod etw {
             thread_local! {
                 static EVENT: RefCell<EventBuilder> = RefCell::new(EventBuilder::new());
             }
-            // A probe fired while another is being written on the same thread
-            // (from a field's encoding, say) is dropped rather than panicking.
-            let _ = EVENT.try_with(|event| {
-                if let Ok(mut event) = event.try_borrow_mut() {
+            let mut fields = Some(fields);
+            let mut write = |event: &mut EventBuilder| {
+                if let Some(fields) = fields.take() {
                     event.reset(name, Level::Verbose, 0, 0);
-                    fields(&mut event);
+                    fields(event);
                     event.write(inner, None, None);
                 }
+            };
+            // A probe fired while another is being written on the same thread
+            // (from a field's encoding, say) is dropped rather than panicking.
+            let kept = EVENT.try_with(|event| {
+                if let Ok(mut event) = event.try_borrow_mut() {
+                    write(&mut event);
+                }
             });
+            // The thread is exiting and its builder is gone: a probe in a
+            // thread-local's destructor, or in a DLL's exit handler as the
+            // process ends.
+            if kept.is_err() {
+                write(&mut EventBuilder::new());
+            }
         }
     }
 
