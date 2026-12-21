@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+## 0.9.2 - 2026-12-21
+
 ### Fixed
 
 - Windows: probes in an executable keep working while the program's `atexit`
@@ -21,6 +23,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   events are built in is destroyed, is recorded instead of dropped. This
   affected probes in destructors of thread-locals, and in a DLL's exit
   handlers as the process ends.
+
+### Changed
+
+- The lock file that `cargo install --locked cargo-anyprobe` builds with is
+  refreshed: semver-compatible updates only, none for an advisory.
 
 ## 0.9.1 - 2026-12-11
 
